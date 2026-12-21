@@ -1,27 +1,26 @@
+import os
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
-TOKEN = "9218932960:AAH1hIuyMmLmRDb15AVGZ0o0RD6cajdj2Vs"
+# Reads the environment variable named BOT_TOKEN
+BOT_TOKEN = os.environ.get("BOT_TOKEN")
 
-# Responds when you send /start
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("Hello! Your bot is up and running.")
 
-# Repeats back any normal text message you send
 async def echo(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user_text = update.message.text
-    await update.message.reply_text(f"You said: {user_text}")
+    await update.message.reply_text(f"You said: {update.message.text}")
 
 def main():
-    # Initialize the bot application
-    app = Application.builder().token(TOKEN).build()
+    if not BOT_TOKEN:
+        raise ValueError("BOT_TOKEN environment variable is missing!")
 
-    # Register command and message handlers
+    app = Application.builder().token(BOT_TOKEN).build()
+
     app.add_handler(CommandHandler("start", start))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, echo))
 
-    print("Bot is running... Press Ctrl+C to stop.")
-    # Start polling Telegram for new messages
+    print("Bot is running...")
     app.run_polling()
 
 if __name__ == "__main__":
