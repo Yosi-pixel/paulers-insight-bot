@@ -16,6 +16,7 @@ from bot.handlers.articles import register_article_handlers
 from bot.handlers.menu import register_menu_handlers
 from bot.handlers.resources import register_resource_handlers
 from bot.handlers.search import register_search_handlers
+from bot.handlers.submit import register_submit_handlers
 from bot.handlers.user import daily_scheduler_loop, register_user_handlers
 from bot.seed_data import seed_database
 
@@ -80,6 +81,7 @@ def build_application(settings: Settings, db: Database) -> Application:
     register_resource_handlers(app)
     register_article_handlers(app)
     register_search_handlers(app)
+    register_submit_handlers(app)
     register_user_handlers(app)
     register_admin_handlers(app)
     app.add_error_handler(error_handler)

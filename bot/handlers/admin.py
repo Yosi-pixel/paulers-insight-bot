@@ -63,9 +63,11 @@ async def _deny(update: Update) -> None:
         await update.message.reply_text(msg)
 
 
-def _admin_menu_kb() -> InlineKeyboardMarkup:
+def _admin_menu_kb(pending_count: int = 0) -> InlineKeyboardMarkup:
+    pending_label = f"📥 Pending Submissions ({pending_count})"
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("📊 Usage Statistics", callback_data="admin:stats")],
+        [InlineKeyboardButton(pending_label, callback_data="admin:pending:0")],
         [InlineKeyboardButton("➕ Add Resource", callback_data="admin:add")],
         [InlineKeyboardButton("✏️ Manage / Edit / Delete", callback_data="admin:manage:book:0")],
         [InlineKeyboardButton("📅 Send Daily Lesson Now", callback_data="admin:daily_send")],
@@ -77,10 +79,12 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if not is_authorized(update, context):
         await _deny(update)
         return
+    db: Database = context.bot_data["db"]
+    _, pending_count = db.list_pending_resources(limit=1)
     await safe_edit_or_reply(
         update,
         "⚙️ <b>Administrator Dashboard</b>\n\nManage the Research Education Hub catalog and review usage metrics.",
-        _admin_menu_kb(),
+        _admin_menu_kb(pending_count),
     )
 
 
@@ -90,10 +94,12 @@ async def admin_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
     if update.callback_query:
         await update.callback_query.answer()
+    db: Database = context.bot_data["db"]
+    _, pending_count = db.list_pending_resources(limit=1)
     await safe_edit_or_reply(
         update,
         "⚙️ <b>Administrator Dashboard</b>\n\nManage the Research Education Hub catalog and review usage metrics.",
-        _admin_menu_kb(),
+        _admin_menu_kb(pending_count),
     )
 
 
@@ -563,6 +569,95 @@ async def admin_broadcast_resource_callback(update: Update, context: ContextType
     )
 
 
+async def admin_pending_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_authorized(update, context):
+        await _deny(update)
+        return
+    query = update.callback_query
+    if not query or not query.data:
+        return
+    await query.answer()
+    try:
+        req_page = int(query.data.split(":", 2)[2])
+    except (IndexError, ValueError):
+        req_page = 0
+
+    db: Database = context.bot_data["db"]
+    _, total = db.list_pending_resources(limit=1, offset=0)
+    page, total_pages, offset = paginate(total, req_page, 5)
+    items, _ = db.list_pending_resources(limit=5, offset=offset)
+
+    if not items:
+        await safe_edit_or_reply(
+            update,
+            "📥 <b>Pending Submissions</b>\n\nNo pending user submissions to review.",
+            InlineKeyboardMarkup([nav_row(back_data="admin:menu", show_main=True)]),
+        )
+        return
+
+    lines = [f"📥 <b>Pending Submissions ({total})</b>\n"]
+    rows: list[list[InlineKeyboardButton]] = []
+    for item in items:
+        kind = RESOURCE_TYPE_META.get(item["resource_type"], {}).get("singular", "Resource")
+        attach = f"File: {item['file_name']}" if item.get("telegram_file_id") else (item.get("url") or "No attachment")
+        lines.append(f"• <b>#{item['id']} [{esc(kind)}] {esc(item['title'])}</b>\n  {esc(attach)}")
+        if item.get("telegram_file_id"):
+            rows.append([InlineKeyboardButton(f"📥 Preview #{item['id']} File", callback_data=f"file:{item['id']}")])
+        rows.append([
+            InlineKeyboardButton(f"✅ Approve #{item['id']}", callback_data=f"admin:approve:{item['id']}"),
+            InlineKeyboardButton(f"❌ Reject #{item['id']}", callback_data=f"admin:reject:{item['id']}"),
+        ])
+
+    pg = pagination_row("admin:pending", page, total_pages)
+    if pg:
+        rows.append(pg)
+    rows.append(nav_row(back_data="admin:menu", show_main=True))
+    await safe_edit_or_reply(update, "\n".join(lines), InlineKeyboardMarkup(rows))
+
+
+async def admin_moderate_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_authorized(update, context):
+        await _deny(update)
+        return
+    query = update.callback_query
+    if not query or not query.data:
+        return
+    parts = query.data.split(":")
+    action = parts[1]
+    res_id = int(parts[2])
+
+    db: Database = context.bot_data["db"]
+    resource = db.get_resource(res_id)
+    if not resource:
+        await query.answer("Submission not found.", show_alert=True)
+        return
+
+    new_status = "approved" if action == "approve" else "rejected"
+    db.set_resource_status(res_id, new_status)
+    await query.answer("Approved & published!" if new_status == "approved" else "Rejected.")
+
+    submitter_id = resource.get("submitted_by")
+    if submitter_id:
+        try:
+            msg = (
+                f"✅ Your submitted resource <b>{esc(resource['title'])}</b> has been approved and published!"
+                if new_status == "approved"
+                else f"❌ Your submitted resource <b>{esc(resource['title'])}</b> was not approved."
+            )
+            await context.bot.send_message(chat_id=int(submitter_id), text=msg, parse_mode="HTML")
+        except Exception:
+            pass
+
+    await safe_edit_or_reply(
+        update,
+        f"{'✅ Approved' if new_status == 'approved' else '❌ Rejected'} submission <b>#{res_id}</b> (<i>{esc(resource['title'])}</i>).",
+        InlineKeyboardMarkup([
+            [InlineKeyboardButton("📥 Back to Pending Queue", callback_data="admin:pending:0")],
+            nav_row(back_data="admin:menu", show_main=True),
+        ]),
+    )
+
+
 # ------------------------------------------------------------------
 # Edit Field Conversation
 # ------------------------------------------------------------------
@@ -634,6 +729,8 @@ def register_admin_handlers(app) -> None:
     app.add_handler(CallbackQueryHandler(admin_stats_callback, pattern=r"^admin:stats$"))
     app.add_handler(CallbackQueryHandler(admin_daily_send_callback, pattern=r"^admin:daily_send$"))
     app.add_handler(CallbackQueryHandler(admin_broadcast_resource_callback, pattern=r"^admin:broadcast_res:\d+$"))
+    app.add_handler(CallbackQueryHandler(admin_pending_callback, pattern=r"^admin:pending:\d+$"))
+    app.add_handler(CallbackQueryHandler(admin_moderate_callback, pattern=r"^admin:(approve|reject):\d+$"))
     app.add_handler(CallbackQueryHandler(admin_manage_callback, pattern=r"^admin:manage:(book|video|article|tool):\d+$"))
     app.add_handler(CallbackQueryHandler(admin_item_callback, pattern=r"^admin:item:\d+:(book|video|article|tool):\d+$"))
     app.add_handler(CallbackQueryHandler(admin_move_category_callback, pattern=r"^admin:move:\d+(:\d+)?$"))

@@ -56,6 +56,8 @@ async def show_categories_callback(update: Update, context: ContextTypes.DEFAULT
     elif rtype in {"video", "article"}:
         latest_label = "🆕 Latest Added Videos" if rtype == "video" else "🆕 Latest Shared Articles"
         rows.append([InlineKeyboardButton(latest_label, callback_data=f"latest:{rtype}:0")])
+    elif rtype == "book":
+        rows.append([InlineKeyboardButton("📤 Upload / Submit a Book", callback_data="submit:type:book")])
 
     for cat in categories:
         count = int(cat.get("resource_count", 0))
@@ -274,6 +276,9 @@ async def show_resource_detail_callback(update: Update, context: ContextTypes.DE
     bm_cb = f"bm:{res_id}:{origin}:{ref_id}:{ref_page}"
 
     rows: list[list[InlineKeyboardButton]] = []
+    if resource.get("telegram_file_id"):
+        fname = resource.get("file_name") or "PDF / Document"
+        rows.append([InlineKeyboardButton(f"📥 Download File ({fname[:28]})", callback_data=f"file:{res_id}")])
     if resource.get("url") and is_valid_http_url(resource["url"]):
         rows.append([InlineKeyboardButton("🔗 Open Resource", url=resource["url"])])
     if resource.get("tutorial_url") and is_valid_http_url(resource["tutorial_url"]):
@@ -300,9 +305,35 @@ async def show_resource_detail_callback(update: Update, context: ContextTypes.DE
     )
 
 
+async def send_file_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    if not query or not query.data:
+        return
+    try:
+        res_id = int(query.data.split(":", 1)[1])
+    except (IndexError, ValueError):
+        await safe_answer_query(query, "Invalid file.", show_alert=True)
+        return
+
+    db: Database = context.bot_data["db"]
+    resource = db.get_resource(res_id)
+    if not resource or not resource.get("telegram_file_id"):
+        await safe_answer_query(query, "File not available.", show_alert=True)
+        return
+
+    await safe_answer_query(query, "Sending file...")
+    chat_id = query.message.chat_id if query.message else update.effective_user.id
+    await context.bot.send_document(
+        chat_id=chat_id,
+        document=resource["telegram_file_id"],
+        caption=f"📚 {resource['title']}",
+    )
+
+
 def register_resource_handlers(app) -> None:
     app.add_handler(CallbackQueryHandler(show_categories_callback, pattern=r"^catlist:(book|video|article|tool)$"))
     app.add_handler(CallbackQueryHandler(show_latest_resources_callback, pattern=r"^latest:(book|video|article|tool):\d+$"))
     app.add_handler(CallbackQueryHandler(show_category_items_callback, pattern=r"^cat:\d+:\d+$"))
     app.add_handler(CallbackQueryHandler(show_topic_guide_callback, pattern=r"^topic:\d+:\d+$"))
     app.add_handler(CallbackQueryHandler(show_resource_detail_callback, pattern=r"^res:\d+:[a-z]:[^:]*:\d+$"))
+    app.add_handler(CallbackQueryHandler(send_file_callback, pattern=r"^file:\d+$"))

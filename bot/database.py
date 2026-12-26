@@ -131,6 +131,10 @@ class Database:
                 url TEXT NOT NULL DEFAULT '',
                 tutorial_url TEXT NOT NULL DEFAULT '',
                 tags TEXT NOT NULL DEFAULT '',
+                telegram_file_id TEXT NOT NULL DEFAULT '',
+                file_name TEXT NOT NULL DEFAULT '',
+                submitted_by BIGINT,
+                status TEXT NOT NULL DEFAULT 'approved',
                 is_open_access INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
@@ -181,7 +185,28 @@ class Database:
         with self._lock:
             for stmt in statements:
                 self._execute(stmt)
+            self._migrate_resources_columns()
             self._conn.commit()
+
+    def _migrate_resources_columns(self) -> None:
+        """Safely add upload/moderation columns to existing databases."""
+        new_cols = [
+            ("telegram_file_id", "TEXT NOT NULL DEFAULT ''"),
+            ("file_name", "TEXT NOT NULL DEFAULT ''"),
+            ("submitted_by", "BIGINT"),
+            ("status", "TEXT NOT NULL DEFAULT 'approved'"),
+        ]
+        if self.is_postgres:
+            for col, ddl in new_cols:
+                self._execute(f"ALTER TABLE resources ADD COLUMN IF NOT EXISTS {col} {ddl}")
+            return
+        existing = {
+            row["name"] if isinstance(row, sqlite3.Row) else row[1]
+            for row in self._execute("PRAGMA table_info(resources)").fetchall()
+        }
+        for col, ddl in new_cols:
+            if col not in existing:
+                self._execute(f"ALTER TABLE resources ADD COLUMN {col} {ddl}")
 
     # ------------------------------------------------------------------
     # Users & Daily Learning
@@ -309,7 +334,7 @@ class Database:
                 """
                 SELECT c.*, COUNT(r.id) AS resource_count
                 FROM categories c
-                LEFT JOIN resources r ON r.category_id = c.id
+                LEFT JOIN resources r ON r.category_id = c.id AND r.status = 'approved'
                 WHERE c.resource_type = ?
                 GROUP BY c.id
                 ORDER BY c.sort_order ASC, c.name ASC
@@ -339,6 +364,10 @@ class Database:
         url: str = "",
         tutorial_url: str = "",
         tags: str = "",
+        telegram_file_id: str = "",
+        file_name: str = "",
+        submitted_by: int | None = None,
+        status: str = "approved",
         is_open_access: bool = True,
     ) -> int:
         now = _utc_now_iso()
@@ -348,8 +377,9 @@ class Database:
                     """
                     INSERT INTO resources
                     (resource_type, category_id, title, author_or_source, year, description,
-                     features, url, tutorial_url, tags, is_open_access, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+                     features, url, tutorial_url, tags, telegram_file_id, file_name,
+                     submitted_by, status, is_open_access, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
                     """,
                     (
                         resource_type,
@@ -362,6 +392,10 @@ class Database:
                         url.strip(),
                         tutorial_url.strip(),
                         tags.strip(),
+                        telegram_file_id.strip(),
+                        file_name.strip(),
+                        submitted_by,
+                        status,
                         1 if is_open_access else 0,
                         now,
                         now,
@@ -373,8 +407,9 @@ class Database:
                 """
                 INSERT INTO resources
                 (resource_type, category_id, title, author_or_source, year, description,
-                 features, url, tutorial_url, tags, is_open_access, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 features, url, tutorial_url, tags, telegram_file_id, file_name,
+                 submitted_by, status, is_open_access, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     resource_type,
@@ -387,6 +422,10 @@ class Database:
                     url.strip(),
                     tutorial_url.strip(),
                     tags.strip(),
+                    telegram_file_id.strip(),
+                    file_name.strip(),
+                    submitted_by,
+                    status,
                     1 if is_open_access else 0,
                     now,
                     now,
@@ -425,7 +464,7 @@ class Database:
         offset: int = 0,
         newest_first: bool = False,
     ) -> tuple[list[dict[str, Any]], int]:
-        where: list[str] = []
+        where: list[str] = ["r.status = 'approved'"]
         params: list[Any] = []
         if resource_type:
             where.append("r.resource_type = ?")
@@ -490,6 +529,34 @@ class Database:
             self._conn.commit()
             return cur.rowcount > 0
 
+    def list_pending_resources(self, limit: int = 10, offset: int = 0) -> tuple[list[dict[str, Any]], int]:
+        with self._lock:
+            count_row = self._execute("SELECT COUNT(*) AS cnt FROM resources WHERE status = 'pending'").fetchone()
+            total = int(count_row["cnt"] if isinstance(count_row, (dict, sqlite3.Row)) else count_row[0])
+            rows = self._execute(
+                """
+                SELECT r.*, c.name AS category_name, c.slug AS category_slug
+                FROM resources r
+                JOIN categories c ON c.id = r.category_id
+                WHERE r.status = 'pending'
+                ORDER BY r.created_at ASC, r.id ASC
+                LIMIT ? OFFSET ?
+                """,
+                (limit, offset),
+            ).fetchall()
+            return self._rows_to_dicts(rows), total
+
+    def set_resource_status(self, resource_id: int, status: str) -> bool:
+        if status not in {"approved", "pending", "rejected"}:
+            raise ValueError(f"Invalid status: {status}")
+        with self._lock:
+            cur = self._execute(
+                "UPDATE resources SET status = ?, updated_at = ? WHERE id = ?",
+                (status, _utc_now_iso(), resource_id),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
+
     def delete_resource(self, resource_id: int) -> bool:
         with self._lock:
             cur = self._execute("DELETE FROM resources WHERE id = ?", (resource_id,))
@@ -512,6 +579,7 @@ class Database:
             return [], 0
         pattern = f"%{cleaned}%"
         where = [
+            "r.status = 'approved'",
             "(LOWER(r.title) LIKE ? OR LOWER(r.author_or_source) LIKE ? OR "
             "LOWER(r.description) LIKE ? OR LOWER(r.features) LIKE ? OR "
             "LOWER(r.tags) LIKE ? OR LOWER(c.name) LIKE ?)"
@@ -613,7 +681,7 @@ class Database:
                 return int(list(row.values())[0] if isinstance(row, dict) else row[0])
 
             by_type_rows = self._execute(
-                "SELECT resource_type, COUNT(*) AS cnt FROM resources GROUP BY resource_type"
+                "SELECT resource_type, COUNT(*) AS cnt FROM resources WHERE status = 'approved' GROUP BY resource_type"
             ).fetchall()
             by_type = {r["resource_type"]: int(r["cnt"]) for r in self._rows_to_dicts(by_type_rows)}
             top_queries_rows = self._execute(
@@ -633,6 +701,7 @@ class Database:
                 "daily_lessons": _count("SELECT COUNT(*) FROM daily_lessons"),
                 "categories": _count("SELECT COUNT(*) FROM categories"),
                 "resources_total": sum(by_type.values()),
+                "pending_submissions": _count("SELECT COUNT(*) FROM resources WHERE status = 'pending'"),
                 "resources_by_type": by_type,
                 "top_queries": self._rows_to_dicts(top_queries_rows),
             }

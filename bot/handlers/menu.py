@@ -33,6 +33,9 @@ def main_menu_keyboard(*, is_admin: bool = False) -> InlineKeyboardMarkup:
             InlineKeyboardButton("📞 Contact / Support", callback_data="info:contact"),
         ],
         [
+            InlineKeyboardButton("📤 Upload Book / Article", callback_data="submit:start"),
+        ],
+        [
             InlineKeyboardButton("🔍 Search All", callback_data="search:prompt"),
             InlineKeyboardButton("🔖 Bookmarks", callback_data="bookmarks:0"),
         ],
@@ -76,6 +79,7 @@ async def help_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "ℹ️ <b>How to Use Research Education Hub</b>\n\n"
         "Use the interactive buttons or these shortcuts:\n"
         "/start — Open the main menu\n"
+        "/upload — Upload a book PDF or submit a research article\n"
         "/search <i>keyword</i> — Search books, videos, articles &amp; tools\n"
         "/pubmed <i>topic</i> — Live search open-access PubMed articles\n"
         "/bookmarks — View your saved resources\n"

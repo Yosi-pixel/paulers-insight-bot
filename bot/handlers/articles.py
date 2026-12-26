@@ -66,6 +66,7 @@ async def articles_menu_callback(update: Update, context: ContextTypes.DEFAULT_T
     )
     rows = [
         [InlineKeyboardButton("🆕 Latest Shared Articles", callback_data="latest:article:0")],
+        [InlineKeyboardButton("📤 Submit Research Article", callback_data="submit:type:article")],
         [InlineKeyboardButton("📂 Browse Article Categories", callback_data="catlist:article")],
         [InlineKeyboardButton("🔎 Live PubMed Search (Open Access)", callback_data="articles:pubmed")],
         [InlineKeyboardButton("🌐 Trusted Research Databases", callback_data="articles:dbs")],

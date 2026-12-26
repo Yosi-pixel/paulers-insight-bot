@@ -21,6 +21,7 @@ from bot.handlers import admin as admin_handlers
 from bot.handlers import menu as menu_handlers
 from bot.handlers import resources as resource_handlers
 from bot.handlers import search as search_handlers
+from bot.handlers import submit as submit_handlers
 from bot.handlers import user as user_handlers
 from bot.seed_data import seed_database
 from bot.services.pubmed import parse_pubmed_xml
@@ -95,7 +96,7 @@ def _make_context(settings: Settings, db: Database, *, args: list[str] | None = 
         bot_data={"settings": settings, "db": db},
         user_data={} if user_data is None else user_data,
         args=args or [],
-        bot=SimpleNamespace(send_message=AsyncMock()),
+        bot=SimpleNamespace(send_message=AsyncMock(), send_document=AsyncMock()),
     )
 
 
@@ -272,7 +273,9 @@ class HandlersIntegrationTests(unittest.IsolatedAsyncioTestCase):
         ctx = _make_context(self.settings, self.db)
         upd, _, edited, _ = _make_update(user_id=200, callback_data="catlist:book")
         await resource_handlers.show_categories_callback(upd, ctx)
-        self.assertIn("Research Methodology", edited[0][1].inline_keyboard[0][0].text)
+        book_menu_labels = [btn.text for row in edited[0][1].inline_keyboard for btn in row]
+        self.assertIn("📤 Upload / Submit a Book", book_menu_labels)
+        self.assertTrue(any("Research Methodology" in lbl for lbl in book_menu_labels))
 
         book_cat = self.db.get_categories("book")[0]
         upd2, _, edited2, _ = _make_update(user_id=200, callback_data=f"cat:{book_cat['id']}:0")
@@ -376,6 +379,74 @@ class HandlersIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await admin_handlers.admin_broadcast_resource_callback(upd_bc, bctx)
         self.assertIn("Shared", edited_bc[0][0])
         bctx.bot.send_message.assert_awaited_once()
+
+    async def test_user_file_upload_moderation_and_download(self) -> None:
+        # 1. Main menu displays Upload Book / Article button
+        upd_menu, sent_menu, _, _ = _make_update(user_id=501)
+        await menu_handlers.start_handler(upd_menu, _make_context(self.settings, self.db))
+        labels = [btn.text for row in sent_menu[0][1].inline_keyboard for btn in row]
+        self.assertIn("📤 Upload Book / Article", labels)
+
+        # 2. Regular user uploads a PDF book -> pending until admin approves
+        book_cat = self.db.get_categories("book")[0]
+        user_data = {
+            "submission": {
+                "resource_type": "book",
+                "category_id": book_cat["id"],
+                "title": "My Clinical Notes",
+                "author_or_source": "Student A",
+                "description": "Open lecture notes.",
+            }
+        }
+        ctx = _make_context(self.settings, self.db, user_data=user_data)
+        doc = SimpleNamespace(file_id="BQACAgQAAxkBAAIB", file_name="clinical_notes.pdf")
+        reply_msgs: list[tuple[str, object]] = []
+
+        async def reply_text(text=None, reply_markup=None, parse_mode=None, disable_web_page_preview=True):
+            reply_msgs.append((text, reply_markup))
+
+        msg = SimpleNamespace(text=None, document=doc, reply_text=reply_text, chat_id=501)
+        upd_doc = SimpleNamespace(
+            effective_user=SimpleNamespace(id=501, username="stud", first_name="Stud"),
+            message=msg,
+            effective_message=msg,
+            callback_query=None,
+        )
+        await submit_handlers.submit_file_or_url(upd_doc, ctx)
+        self.assertIn("sent to administrators for review", reply_msgs[0][0])
+        ctx.bot.send_message.assert_awaited_once()
+
+        pending, pcount = self.db.list_pending_resources()
+        self.assertEqual(pcount, 1)
+        sub_id = pending[0]["id"]
+
+        # Not visible in public search yet
+        _, public_hits = self.db.search_resources("My Clinical Notes")
+        self.assertEqual(public_hits, 0)
+
+        # 3. Admin approves -> becomes visible & download button sends document
+        actx = _make_context(self.settings, self.db)
+        upd_app, _, edited_app, _ = _make_update(user_id=999, callback_data=f"admin:approve:{sub_id}")
+        await admin_handlers.admin_moderate_callback(upd_app, actx)
+        self.assertIn("Approved", edited_app[0][0])
+
+        _, public_hits_after = self.db.search_resources("My Clinical Notes")
+        self.assertEqual(public_hits_after, 1)
+
+        # 4. Resource detail card includes Download File button & file:<id> sends document
+        upd_det, _, edited_det, _ = _make_update(user_id=501, callback_data=f"res:{sub_id}:c:{book_cat['id']}:0")
+        await resource_handlers.show_resource_detail_callback(upd_det, actx)
+        det_labels = [btn.text for row in edited_det[0][1].inline_keyboard for btn in row]
+        self.assertTrue(any("Download File" in lbl for lbl in det_labels))
+
+        upd_dl, _, _, _ = _make_update(user_id=501, callback_data=f"file:{sub_id}")
+        upd_dl.callback_query.message.chat_id = 501
+        await resource_handlers.send_file_callback(upd_dl, actx)
+        actx.bot.send_document.assert_awaited_once_with(
+            chat_id=501,
+            document="BQACAgQAAxkBAAIB",
+            caption="📚 My Clinical Notes",
+        )
 
 
 if __name__ == "__main__":
