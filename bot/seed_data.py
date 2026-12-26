@@ -258,6 +258,16 @@ RESOURCES = [
     {
         "type": "video",
         "slug": "methodology",
+        "title": "Medical Research Lounge — Research & Medical Education",
+        "author": "Medical Research Lounge (YouTube)",
+        "year": "",
+        "desc": "Dedicated YouTube channel covering medical research skills, study design, literature review, and academic guidance for health science students.",
+        "url": "https://www.youtube.com/@medicalresearchlounge",
+        "tags": "medical research lounge youtube methodology students research",
+    },
+    {
+        "type": "video",
+        "slug": "methodology",
         "title": "Global Health with Greg Martin — Epidemiology & Study Design",
         "author": "Dr. Greg Martin (YouTube)",
         "year": "",

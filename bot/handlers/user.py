@@ -136,6 +136,9 @@ async def toggle_bookmark_callback(update: Update, context: ContextTypes.DEFAULT
         back_data = f"bookmarks:{ref_page}"
     elif origin == "s":
         back_data = f"search:page:{ref_page}"
+    elif origin == "l":
+        back_type = ref_id or resource["resource_type"]
+        back_data = f"latest:{back_type}:{ref_page}"
     else:
         back_cat = ref_id or str(resource["category_id"])
         back_data = f"cat:{back_cat}:{ref_page}"

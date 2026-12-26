@@ -423,6 +423,7 @@ class Database:
         category_id: int | None = None,
         limit: int = 5,
         offset: int = 0,
+        newest_first: bool = False,
     ) -> tuple[list[dict[str, Any]], int]:
         where: list[str] = []
         params: list[Any] = []
@@ -433,6 +434,7 @@ class Database:
             where.append("r.category_id = ?")
             params.append(category_id)
         clause = f"WHERE {' AND '.join(where)}" if where else ""
+        order_clause = "ORDER BY r.created_at DESC, r.id DESC" if newest_first else "ORDER BY r.id ASC"
         with self._lock:
             count_row = self._execute(f"SELECT COUNT(*) AS cnt FROM resources r {clause}", tuple(params)).fetchone()
             total = int(count_row["cnt"] if isinstance(count_row, (dict, sqlite3.Row)) else count_row[0])
@@ -442,12 +444,28 @@ class Database:
                 FROM resources r
                 JOIN categories c ON c.id = r.category_id
                 {clause}
-                ORDER BY r.id ASC
+                {order_clause}
                 LIMIT ? OFFSET ?
                 """,
                 tuple(params) + (limit, offset),
             ).fetchall()
             return self._rows_to_dicts(rows), total
+
+    def get_resource_by_title(self, resource_type: str, title_query: str) -> dict[str, Any] | None:
+        pattern = f"%{title_query.strip().lower()}%"
+        with self._lock:
+            row = self._execute(
+                """
+                SELECT r.*, c.name AS category_name, c.slug AS category_slug
+                FROM resources r
+                JOIN categories c ON c.id = r.category_id
+                WHERE r.resource_type = ? AND LOWER(r.title) LIKE ?
+                ORDER BY r.id ASC
+                LIMIT 1
+                """,
+                (resource_type, pattern),
+            ).fetchone()
+            return self._row_to_dict(row)
 
     def update_resource_field(self, resource_id: int, field: str, value: Any) -> bool:
         allowed = {

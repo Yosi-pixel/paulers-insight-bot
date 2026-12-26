@@ -65,6 +65,7 @@ async def articles_menu_callback(update: Update, context: ContextTypes.DEFAULT_T
         "databases, or run a live keyword search on <b>PubMed</b> (prioritizing free full-text articles)."
     )
     rows = [
+        [InlineKeyboardButton("🆕 Latest Shared Articles", callback_data="latest:article:0")],
         [InlineKeyboardButton("📂 Browse Article Categories", callback_data="catlist:article")],
         [InlineKeyboardButton("🔎 Live PubMed Search (Open Access)", callback_data="articles:pubmed")],
         [InlineKeyboardButton("🌐 Trusted Research Databases", callback_data="articles:dbs")],

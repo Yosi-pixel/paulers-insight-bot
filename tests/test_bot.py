@@ -72,8 +72,8 @@ def _make_update(*, user_id: int = 1001, text: str = "", callback_data: str = ""
     async def edit_message_text(text=None, reply_markup=None, parse_mode=None, disable_web_page_preview=True):
         edited_messages.append((text, reply_markup))
 
-    async def answer(msg=None, show_alert=False):
-        answers.append((msg, show_alert))
+    async def answer(text=None, show_alert=False):
+        answers.append((text, show_alert))
 
     message = SimpleNamespace(text=text, reply_text=reply_text)
     callback_query = (
@@ -328,6 +328,54 @@ class HandlersIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_build_application_wires_all_handlers(self) -> None:
         app = build_application(self.settings, self.db)
         self.assertGreater(len(app.handlers[0]), 15)
+
+    async def test_medical_research_lounge_featured_tools_and_dynamic_commands(self) -> None:
+        # 1. Medical Research Lounge is seeded in Videos
+        mrl = self.db.get_resource_by_title("video", "Medical Research Lounge")
+        self.assertIsNotNone(mrl)
+        self.assertEqual(mrl["url"], "https://www.youtube.com/@medicalresearchlounge")
+
+        # 2. Featured Tools (SPSS, Mendeley, Zotero) appear at top of Research Tools
+        ctx = _make_context(self.settings, self.db)
+        upd_tools, _, edited_tools, _ = _make_update(user_id=600, callback_data="catlist:tool")
+        await resource_handlers.show_categories_callback(upd_tools, ctx)
+        first_row_labels = [btn.text for btn in edited_tools[0][1].inline_keyboard[0]]
+        self.assertEqual(first_row_labels, ["⭐ SPSS", "⭐ Mendeley", "⭐ Zotero"])
+
+        # 3. Non-admin cannot use /addvideo or /addarticle
+        upd_no, sent_no, _, _ = _make_update(user_id=123, text="/addvideo Test | https://youtube.com/@x")
+        await admin_handlers.addvideo_command(upd_no, _make_context(self.settings, self.db))
+        self.assertIn("Unauthorized", sent_no[0][0])
+
+        # 4. Admin can dynamically add a video and an article, and both appear in Latest
+        upd_vid, sent_vid, _, _ = _make_update(
+            user_id=999,
+            text="/addvideo Regression Basics | https://www.youtube.com/@medicalresearchlounge | Medical Research Lounge | Quick intro",
+        )
+        await admin_handlers.addvideo_command(upd_vid, _make_context(self.settings, self.db))
+        self.assertIn("Added", sent_vid[0][0])
+
+        upd_art, sent_art, _, _ = _make_update(
+            user_id=999,
+            text="/addarticle Hypertension Trial 2026 | https://pubmed.ncbi.nlm.nih.gov/39000001/ | NEJM | Landmark RCT",
+        )
+        await admin_handlers.addarticle_command(upd_art, _make_context(self.settings, self.db))
+        self.assertIn("Added", sent_art[0][0])
+
+        upd_latest, _, edited_latest, _ = _make_update(user_id=600, callback_data="latest:article:0")
+        await resource_handlers.show_latest_resources_callback(upd_latest, ctx)
+        latest_labels = [btn.text for row in edited_latest[0][1].inline_keyboard for btn in row]
+        self.assertTrue(any("Hypertension Trial 2026" in lbl for lbl in latest_labels))
+
+        # 5. Admin can share newly added article with subscribers
+        self.db.upsert_user(777, "sub", "Sub")
+        self.db.set_daily_subscription(777, True)
+        new_art = self.db.get_resource_by_title("article", "Hypertension Trial 2026")
+        bctx = _make_context(self.settings, self.db)
+        upd_bc, _, edited_bc, _ = _make_update(user_id=999, callback_data=f"admin:broadcast_res:{new_art['id']}")
+        await admin_handlers.admin_broadcast_resource_callback(upd_bc, bctx)
+        self.assertIn("Shared", edited_bc[0][0])
+        bctx.bot.send_message.assert_awaited_once()
 
 
 if __name__ == "__main__":

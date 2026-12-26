@@ -17,6 +17,7 @@ from bot.database import Database
 from bot.formatting import (
     RESOURCE_TYPE_META,
     esc,
+    format_resource_card,
     is_valid_http_url,
     nav_row,
     paginate,
@@ -445,12 +446,121 @@ async def add_extras(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         features=data.get("features", ""),
         url=data.get("url", ""),
     )
+    rows = [
+        [InlineKeyboardButton("📢 Notify Subscribers", callback_data=f"admin:broadcast_res:{res_id}")],
+        nav_row(back_data="admin:menu", show_main=True),
+    ]
     await update.message.reply_text(
         f"✅ Resource <b>#{res_id}</b> (<i>{esc(data['title'])}</i>) added successfully!",
         parse_mode="HTML",
-        reply_markup=InlineKeyboardMarkup([nav_row(back_data="admin:menu", show_main=True)]),
+        reply_markup=InlineKeyboardMarkup(rows),
     )
     return ConversationHandler.END
+
+
+async def _quick_add_resource(update: Update, context: ContextTypes.DEFAULT_TYPE, rtype: str) -> None:
+    if not is_authorized(update, context):
+        await _deny(update)
+        return
+    if not update.message:
+        return
+
+    raw = (update.message.text or "").split(None, 1)
+    payload = raw[1].strip() if len(raw) > 1 else ""
+    parts = [p.strip() for p in payload.split("|")] if payload else []
+
+    if len(parts) < 2 or not parts[0] or not is_valid_http_url(parts[1]):
+        cmd = "/addvideo" if rtype == "video" else "/addarticle"
+        sample = (
+            f"{cmd} Sample Size Explained | https://www.youtube.com/@medicalresearchlounge | Medical Research Lounge | Short summary"
+            if rtype == "video"
+            else f"{cmd} New RCT on Hypertension | https://pubmed.ncbi.nlm.nih.gov/39000001/ | NEJM (2026) | Brief clinical takeaway"
+        )
+        await update.message.reply_text(
+            f"<b>Quick Add ({esc(RESOURCE_TYPE_META[rtype]['singular'])})</b>\n\n"
+            f"Format:\n<code>{esc(cmd)} Title | https://url | Author/Source (optional) | Description (optional)</code>\n\n"
+            f"Example:\n<code>{esc(sample)}</code>",
+            parse_mode="HTML",
+        )
+        return
+
+    title = parts[0]
+    url = parts[1]
+    author = parts[2] if len(parts) > 2 else ""
+    desc = parts[3] if len(parts) > 3 else ""
+
+    db: Database = context.bot_data["db"]
+    cats = db.get_categories(rtype)
+    if not cats:
+        await update.message.reply_text("No categories configured for this resource type.")
+        return
+
+    res_id = db.add_resource(
+        resource_type=rtype,
+        category_id=cats[0]["id"],
+        title=title,
+        author_or_source=author,
+        description=desc,
+        url=url,
+    )
+    rows = [
+        [InlineKeyboardButton("📢 Share with Subscribers", callback_data=f"admin:broadcast_res:{res_id}")],
+        nav_row(back_data="admin:menu", show_main=True),
+    ]
+    await update.message.reply_text(
+        f"✅ Added <b>#{res_id}</b> (<i>{esc(title)}</i>) to <b>{esc(RESOURCE_TYPE_META[rtype]['label'])}</b>.\n"
+        "Users can see it right away under <b>Latest</b>!",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(rows),
+    )
+
+
+async def addvideo_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _quick_add_resource(update, context, "video")
+
+
+async def addarticle_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _quick_add_resource(update, context, "article")
+
+
+async def admin_broadcast_resource_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_authorized(update, context):
+        await _deny(update)
+        return
+    query = update.callback_query
+    if not query or not query.data:
+        return
+    await query.answer("Sharing with subscribers...")
+    try:
+        res_id = int(query.data.split(":", 2)[2])
+    except (IndexError, ValueError):
+        return
+
+    db: Database = context.bot_data["db"]
+    resource = db.get_resource(res_id)
+    if not resource:
+        await safe_edit_or_reply(update, "Resource not found.", InlineKeyboardMarkup([nav_row(back_data="admin:menu", show_main=True)]))
+        return
+
+    with db._lock:
+        rows = db._execute("SELECT user_id FROM users WHERE daily_subscribed = 1").fetchall()
+        sub_ids = [int(r["user_id"] if isinstance(r, dict) else r[0]) for r in rows]
+
+    header = "🆕 <b>New Research Update Shared</b>\n\n"
+    card = header + format_resource_card(resource, show_full=True)
+    sent = 0
+    for uid in sub_ids:
+        try:
+            await context.bot.send_message(chat_id=uid, text=card, parse_mode="HTML", disable_web_page_preview=True)
+            sent += 1
+        except Exception:
+            continue
+
+    await safe_edit_or_reply(
+        update,
+        f"📢 Shared <b>{esc(resource['title'])}</b> with <b>{sent}</b> subscribed user(s).",
+        InlineKeyboardMarkup([nav_row(back_data="admin:menu", show_main=True)]),
+    )
 
 
 # ------------------------------------------------------------------
@@ -518,9 +628,12 @@ async def admin_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> in
 
 def register_admin_handlers(app) -> None:
     app.add_handler(CommandHandler("admin", admin_command))
+    app.add_handler(CommandHandler("addvideo", addvideo_command))
+    app.add_handler(CommandHandler("addarticle", addarticle_command))
     app.add_handler(CallbackQueryHandler(admin_menu_callback, pattern=r"^admin:menu$"))
     app.add_handler(CallbackQueryHandler(admin_stats_callback, pattern=r"^admin:stats$"))
     app.add_handler(CallbackQueryHandler(admin_daily_send_callback, pattern=r"^admin:daily_send$"))
+    app.add_handler(CallbackQueryHandler(admin_broadcast_resource_callback, pattern=r"^admin:broadcast_res:\d+$"))
     app.add_handler(CallbackQueryHandler(admin_manage_callback, pattern=r"^admin:manage:(book|video|article|tool):\d+$"))
     app.add_handler(CallbackQueryHandler(admin_item_callback, pattern=r"^admin:item:\d+:(book|video|article|tool):\d+$"))
     app.add_handler(CallbackQueryHandler(admin_move_category_callback, pattern=r"^admin:move:\d+(:\d+)?$"))

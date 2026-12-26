@@ -125,6 +125,18 @@ def pagination_row(prefix: str, page: int, total_pages: int) -> list[InlineKeybo
     return buttons
 
 
+async def safe_answer_query(query, text: str | None = None, *, show_alert: bool = False) -> None:
+    """Answer a callback query safely, ignoring expired/stale query errors."""
+    if not query:
+        return
+    from telegram.error import BadRequest
+
+    try:
+        await query.answer(text=text, show_alert=show_alert)
+    except BadRequest:
+        pass
+
+
 async def safe_edit_or_reply(update, text: str, reply_markup: InlineKeyboardMarkup | None = None, *, disable_web_page_preview: bool = True) -> None:
     """Edit the triggering callback message or send a new message cleanly."""
     from telegram.error import BadRequest

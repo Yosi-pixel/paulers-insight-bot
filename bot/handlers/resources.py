@@ -15,6 +15,7 @@ from bot.formatting import (
     nav_row,
     paginate,
     pagination_row,
+    safe_answer_query,
     safe_edit_or_reply,
 )
 
@@ -30,7 +31,7 @@ async def show_categories_callback(update: Update, context: ContextTypes.DEFAULT
     query = update.callback_query
     if not query or not query.data:
         return
-    await query.answer()
+    await safe_answer_query(query)
     _track_user(update, context)
 
     rtype = query.data.split(":", 1)[1]
@@ -42,6 +43,20 @@ async def show_categories_callback(update: Update, context: ContextTypes.DEFAULT
     categories = db.get_categories(rtype)
 
     rows: list[list[InlineKeyboardButton]] = []
+    if rtype == "tool":
+        featured_row: list[InlineKeyboardButton] = []
+        for label, term in (("SPSS", "SPSS"), ("Mendeley", "Mendeley"), ("Zotero", "Zotero")):
+            tool = db.get_resource_by_title("tool", term)
+            if tool:
+                featured_row.append(
+                    InlineKeyboardButton(f"⭐ {label}", callback_data=f"res:{tool['id']}:c:{tool['category_id']}:0")
+                )
+        if featured_row:
+            rows.append(featured_row)
+    elif rtype in {"video", "article"}:
+        latest_label = "🆕 Latest Added Videos" if rtype == "video" else "🆕 Latest Shared Articles"
+        rows.append([InlineKeyboardButton(latest_label, callback_data=f"latest:{rtype}:0")])
+
     for cat in categories:
         count = int(cat.get("resource_count", 0))
         label = f"{meta['icon']} {cat['name']} ({count})"
@@ -61,9 +76,67 @@ async def show_categories_callback(update: Update, context: ContextTypes.DEFAULT
             "or official institutional editions.</i>"
         )
     elif rtype == "video":
-        text += "\n\n<i>Curated from reputable universities, institutions, and educators.</i>"
+        text += (
+            "\n\n<i>Includes Medical Research Lounge &amp; university lectures. "
+            "New video links added by admins appear under Latest Added Videos.</i>"
+        )
+    elif rtype == "tool":
+        text += "\n\n<i>Quick access: SPSS, Mendeley &amp; Zotero, or browse all 6 categories below.</i>"
 
     await safe_edit_or_reply(update, text, InlineKeyboardMarkup(rows))
+
+
+async def show_latest_resources_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    if not query or not query.data:
+        return
+    await safe_answer_query(query)
+    _track_user(update, context)
+
+    parts = query.data.split(":")
+    if len(parts) != 3:
+        return
+    rtype = parts[1]
+    if rtype not in RESOURCE_TYPE_META:
+        return
+    try:
+        req_page = int(parts[2])
+    except ValueError:
+        req_page = 0
+
+    db: Database = context.bot_data["db"]
+    settings: Settings = context.bot_data["settings"]
+    meta = RESOURCE_TYPE_META[rtype]
+    _, total = db.list_resources(resource_type=rtype, limit=1, offset=0, newest_first=True)
+    page, total_pages, offset = paginate(total, req_page, settings.page_size)
+    items, _ = db.list_resources(
+        resource_type=rtype,
+        limit=settings.page_size,
+        offset=offset,
+        newest_first=True,
+    )
+
+    heading = "🆕 <b>Latest Added Videos</b>" if rtype == "video" else "🆕 <b>Latest Shared Articles</b>"
+    lines = [heading, ""]
+    if not items:
+        lines.append("No resources added yet.")
+    else:
+        lines.append(f"Showing {offset + 1}–{offset + len(items)} of {total} item(s) (newest first):")
+
+    rows: list[list[InlineKeyboardButton]] = []
+    for item in items:
+        title = item["title"]
+        if len(title) > 48:
+            title = title[:45].rstrip() + "…"
+        rows.append([InlineKeyboardButton(f"{meta['icon']} {title}", callback_data=f"res:{item['id']}:l:{rtype}:{page}")])
+
+    pg_row = pagination_row(f"latest:{rtype}", page, total_pages)
+    if pg_row:
+        rows.append(pg_row)
+
+    back_target = "articles:menu" if rtype == "article" else f"catlist:{rtype}"
+    rows.append(nav_row(back_data=back_target, show_main=True))
+    await safe_edit_or_reply(update, "\n".join(lines), InlineKeyboardMarkup(rows))
 
 
 async def show_category_items_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -211,6 +284,9 @@ async def show_resource_detail_callback(update: Update, context: ContextTypes.DE
         back_data = f"bookmarks:{ref_page}"
     elif origin == "s":
         back_data = f"search:page:{ref_page}"
+    elif origin == "l":
+        back_type = ref_id or resource["resource_type"]
+        back_data = f"latest:{back_type}:{ref_page}"
     else:
         back_cat = ref_id or str(resource["category_id"])
         back_data = f"cat:{back_cat}:{ref_page}"
@@ -226,6 +302,7 @@ async def show_resource_detail_callback(update: Update, context: ContextTypes.DE
 
 def register_resource_handlers(app) -> None:
     app.add_handler(CallbackQueryHandler(show_categories_callback, pattern=r"^catlist:(book|video|article|tool)$"))
+    app.add_handler(CallbackQueryHandler(show_latest_resources_callback, pattern=r"^latest:(book|video|article|tool):\d+$"))
     app.add_handler(CallbackQueryHandler(show_category_items_callback, pattern=r"^cat:\d+:\d+$"))
     app.add_handler(CallbackQueryHandler(show_topic_guide_callback, pattern=r"^topic:\d+:\d+$"))
     app.add_handler(CallbackQueryHandler(show_resource_detail_callback, pattern=r"^res:\d+:[a-z]:[^:]*:\d+$"))

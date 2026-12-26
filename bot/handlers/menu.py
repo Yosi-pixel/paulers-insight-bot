@@ -65,7 +65,13 @@ async def help_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     settings: Settings = context.bot_data["settings"]
     user = update.effective_user
     is_admin = settings.is_admin(user.id if user else None)
-    admin_line = "\n/admin — Manage resources and view bot statistics" if is_admin else ""
+    admin_line = (
+        "\n/admin — Manage resources and view bot statistics"
+        "\n/addvideo — Quick-add a YouTube/video link"
+        "\n/addarticle — Quick-share a research article link"
+        if is_admin
+        else ""
+    )
     text = (
         "ℹ️ <b>How to Use Research Education Hub</b>\n\n"
         "Use the interactive buttons or these shortcuts:\n"
