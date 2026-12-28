@@ -34,6 +34,13 @@ def _parse_int(raw: str | None, default: int, minimum: int = 0, maximum: int | N
     return value
 
 
+DEFAULT_CONTACT_INFO = (
+    "Telegram: @HulubanteAmareMengiste, @HundaolS, @Iosyas\n"
+    "Email: befekadueyosias@gmail.com\n"
+    "Phone: 0952396995, 0973376555"
+)
+
+
 @dataclass(frozen=True)
 class Settings:
     """Immutable runtime settings for the bot."""
@@ -47,10 +54,7 @@ class Settings:
     pubmed_email: str = ""
     pubmed_timeout: float = 15.0
     daily_hour_utc: int = 8
-    contact_info: str = (
-        "Email: support@example.edu\n"
-        "Telegram: Configure SUPPORT_CONTACT in environment variables."
-    )
+    contact_info: str = DEFAULT_CONTACT_INFO
     organization_name: str = "Research Education Hub"
     log_level: str = "INFO"
 
@@ -100,8 +104,7 @@ def load_settings() -> Settings:
         pubmed_email=os.environ.get("PUBMED_EMAIL", "").strip(),
         pubmed_timeout=float(os.environ.get("PUBMED_TIMEOUT", "15") or 15),
         daily_hour_utc=_parse_int(os.environ.get("DAILY_HOUR_UTC"), default=8, minimum=0, maximum=23),
-        contact_info=os.environ.get("SUPPORT_CONTACT", "").strip()
-        or "For academic support, resource suggestions, or issue reports, contact your platform administrator.\n(Set SUPPORT_CONTACT env var to customize this message.)",
+        contact_info=os.environ.get("SUPPORT_CONTACT", "").strip() or DEFAULT_CONTACT_INFO,
         organization_name=os.environ.get("ORG_NAME", "Research Education Hub").strip() or "Research Education Hub",
         log_level=os.environ.get("LOG_LEVEL", "INFO").strip().upper() or "INFO",
     )

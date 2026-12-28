@@ -448,6 +448,20 @@ class HandlersIntegrationTests(unittest.IsolatedAsyncioTestCase):
             caption="📚 My Clinical Notes",
         )
 
+    async def test_contact_support_details(self) -> None:
+        upd, _, edited, _ = _make_update(user_id=502, callback_data="info:contact")
+        await menu_handlers.info_callback(upd, _make_context(self.settings, self.db))
+        text = edited[0][0]
+        for expected in (
+            "@HulubanteAmareMengiste",
+            "@HundaolS",
+            "@Iosyas",
+            "befekadueyosias@gmail.com",
+            "0952396995",
+            "0973376555",
+        ):
+            self.assertIn(expected, text)
+
 
 if __name__ == "__main__":
     unittest.main()
