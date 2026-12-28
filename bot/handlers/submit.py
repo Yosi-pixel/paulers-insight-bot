@@ -278,9 +278,11 @@ def register_submit_handlers(app) -> None:
         },
         fallbacks=[
             CommandHandler("cancel", submit_cancel),
+            CommandHandler("start", submit_cancel),
             CallbackQueryHandler(submit_cancel, pattern=r"^submit:cancel$"),
             CallbackQueryHandler(submit_cancel, pattern=r"^menu:main$"),
         ],
+        allow_reentry=True,
         per_message=False,
     )
     app.add_handler(conv)

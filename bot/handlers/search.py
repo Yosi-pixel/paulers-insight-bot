@@ -182,6 +182,7 @@ def register_search_handlers(app) -> None:
             CommandHandler("cancel", _cancel_search),
             CallbackQueryHandler(_cancel_search, pattern=r"^menu:main$"),
         ],
+        allow_reentry=True,
         per_message=False,
     )
     app.add_handler(conv)

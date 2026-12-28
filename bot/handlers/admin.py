@@ -751,6 +751,7 @@ def register_admin_handlers(app) -> None:
             CommandHandler("cancel", admin_cancel),
             CallbackQueryHandler(admin_cancel, pattern=r"^admin:cancel$"),
         ],
+        allow_reentry=True,
         per_message=False,
     )
     edit_conv = ConversationHandler(
@@ -762,6 +763,7 @@ def register_admin_handlers(app) -> None:
             CommandHandler("cancel", admin_cancel),
             CallbackQueryHandler(admin_cancel, pattern=r"^admin:cancel$"),
         ],
+        allow_reentry=True,
         per_message=False,
     )
     app.add_handler(add_conv)

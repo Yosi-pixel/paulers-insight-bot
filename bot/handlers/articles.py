@@ -209,6 +209,7 @@ def register_article_handlers(app) -> None:
             CallbackQueryHandler(articles_menu_callback, pattern=r"^articles:menu$"),
             CallbackQueryHandler(_cancel_pubmed, pattern=r"^menu:main$"),
         ],
+        allow_reentry=True,
         per_message=False,
     )
     app.add_handler(conv)
